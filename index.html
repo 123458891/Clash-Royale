@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Regno delle Stelle</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:Arial;background:linear-gradient(#18365e,#090f29);color:#fff;text-align:center}
+h1{color:#ffdf78;text-shadow:0 3px #765027;margin:10px}
+button{background:linear-gradient(#4ca8ef,#19549b);border:2px solid #ffd76d;border-radius:12px;color:#fff;padding:13px;margin:5px;font-weight:bold;font-size:16px}
+#wa{background:linear-gradient(#37d67a,#128c4a)}
+.hidden{display:none!important}
+.panel{background:#203b69;border:2px solid #8bbbe7;border-radius:18px;padding:15px;margin:12px auto;max-width:480px;width:94%}
+#arena{width:96%;max-width:430px;border:6px solid #8a5a2b;border-radius:14px;touch-action:none;background:#76ad63}
+#hand{display:flex;justify-content:center;gap:6px;margin:4px}
+.card{width:82px;height:104px;border:3px solid gold;border-radius:14px;color:#fff;font-weight:bold;padding:4px;background:linear-gradient(#5b7fc4,#1b305b)}
+.card .face{font-size:42px;line-height:48px;filter:drop-shadow(0 4px 3px #0008)}
+.card small{display:block;font-size:11px}
+.sel{outline:4px solid #ffeb3b;transform:translateY(-6px)}
+.card:disabled{opacity:.45}
+#next{font-size:13px;color:#ffe18c}
+#ebar{width:94%;max-width:430px;height:22px;background:#222;border:2px solid #fff;border-radius:11px;margin:5px auto;overflow:hidden;position:relative}
+#efill{height:100%;background:linear-gradient(90deg,#b04df0,#ff65d8);width:50%}
+#enum{position:absolute;inset:0;font-weight:bold;text-shadow:0 1px #000}
+#msg{color:#ffe18c;font-weight:bold;min-height:22px}
+</style></head><body>
+<h1>⚔️ REGNO DELLE STELLE</h1>
+
+<section id="home">
+<div class="panel">
+<p>🏆 Coppe: <b id="cups">0</b> &nbsp; 🪙 <b id="coins">100</b></p>
+<button onclick="startSolo()">🤖 GIOCA CONTRO IL COMPUTER</button><br>
+<button id="wa" onclick="invite()">📲 INVITA SU WHATSAPP 1 CONTRO 1</button>
+<p id="status">Nel 1 contro 1 avete entrambi le stesse prime 10 carte.</p>
+</div>
+<div class="panel"><h3>🃏 Le 10 carte del duello</h3><div id="deckList"></div></div>
+</section>
+
+<section id="battle" class="hidden">
+<div>⏱️ <b id="timer">2:30</b> &nbsp; 👑 <b id="score">0 - 0</b> &nbsp; <span id="mode"></span></div>
+<canvas id="arena" width="450" height="600"></canvas>
+<div id="msg">Tocca una carta, poi la tua metà campo.</div>
+<div id="hand"></div>
+<div id="next"></div>
+<div id="ebar"><div id="efill"></div><div id="enum">⚡5/10</div></div>
+<button onclick="quit()">🏳️ Esci</button>
+</section>
+
+<script>
+const CARDS=[
+["Guerriero","⚔️",420,55,3,45,26,"#c0392b"],
+["Arciera","🏹",220,48,3,42,115,"#e67e22"],
+["Gigante","🛡️",1100,70,5,26,28,"#7d5a3c"],
+["Folletto","👹",160,34,2,85,24,"#27ae60"],
+["Mago del Fuoco","🔥",300,72,4,40,105,"#d35400"],
+["Guardiano Gelido","❄️",620,52,4,34,32,"#2980b9"],
+["Strega Lunare","🌙",340,64,5,38,115,"#8e44ad"],
+["Cavaliere Tuono","⚡",700,82,5,52,30,"#b7950b"],
+["Scorpione","🦂",280,60,3,72,26,"#935116"],
+["Golem Magma","🌋",1250,95,6,23,30,"#922b21"]];
+let cups=+localStorage.getItem("rdsCups")||0, coins=+localStorage.getItem("rdsCoins")||100;
+document.getElementById("cups").textContent=cups;
+document.getElementById("coins").textContent=coins;
+document.getElementById("deckList").innerHTML=CARDS.map(c=>c[1]+" "+c[0]+" ⚡"+c[4]).join("<br>");
+
+const cv=document.getElementById("arena"),ctx=cv.getContext("2d");
+let G=null,sel=-1,queue=[],hand=[],myTeam=0,role="solo",peer=null,conn=null,last=0,raf=0,handTick=0;
+
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function newDeck(){let d=shuffle([0,1,2,3,4,5,6,7,8,9]);hand=d.slice(0,4);queue=d.slice(4);sel=-1;}
+function show(id){["home","battle"].forEach(s=>document.getElementById(s).classList.toggle("hidden",s!==id));}
+function msg(t){document.getElementById("msg").textContent=t;}
+function status(t){document.getElementById("status").textContent=t;}
+
+function makeGame(){
+ G={time:150,energy:[5,5],units:[],scores:[0,0],finished:false,ai:2.5,
+ towers:[[125,520,0,900],[325,520,0,900],[225,565,0,1400],
+         [125,80,1,900],[325,80,1,900],[225,35,1,1400]]
+ .map(p=>({x:p[0],y:p[1],team:p[2],hp:p[3],max:p[3],cd:0,king:p[3]>1000}))};
+}
+function startBattle(){
+ makeGame();newDeck();show("battle");renderHand();updateBar();
+ document.getElementById("mode").textContent=role==="solo"?"🤖 Computer":role==="host"?"📲 1v1 (tu ospiti)":"📲 1v1 (ospite)";
+ msg("Tocca una carta, poi la tua metà campo.");
+ cancelAnimationFrame(raf);last=performance.now();raf=requestAnimationFrame(loop);
+}
+function startSolo(){role="solo";myTeam=0;startBattle();}
+
+function invite(){
+ status("Creo la stanza... aspetta un secondo.");
+ role="host";myTeam=0;
+ peer=new Peer();
+ peer.on("open",id=>{
+   let link=location.origin+location.pathname+"?room="+id;
+   let text="⚔️ Sfida 1 contro 1 a Regno delle Stelle! Tocca per giocare contro di me: "+link;
+   status("Stanza pronta! Si apre WhatsApp: scegli l'amico e invia. Poi resta su questa pagina, la partita parte da sola quando lui entra.");
+   window.open("https://wa.me/?text="+encodeURIComponent(text),"_blank");
+ });
+ peer.on("connection",c=>{conn=c;setupConn();
+   conn.on("open",()=>{startBattle();conn.send({type:"start"});});});
+ peer.on("error",e=>status("Errore stanza: "+e.type+". Riprova."));
+}
+function joinRoom(id){
+ role="guest";myTeam=1;status("Mi collego alla partita del tuo amico...");
+ peer=new Peer();
+ peer.on("open",()=>{conn=peer.connect(id,{reliable:true});setupConn();
+   conn.on("open",()=>status("Collegato! La partita sta per iniziare..."));});
+ peer.on("error",e=>status("Non riesco a entrare: "+e.type+". Chiedi un nuovo invito."));
+}
+function setupConn(){
+ conn.on("data",d=>{
+   if(role==="host"&&d.type==="deploy"&&G&&!G.finished){
+     deploy(1,d.card,450-d.x,600-d.y);
+   }
+   if(role==="guest"&&d.type==="start")startBattle();
+   if(role==="guest"&&d.type==="state"&&G){
+     G.units=d.units;G.towers=d.towers;G.time=d.time;G.scores=d.scores;
+     G.energy[1]=d.energy;G.finished=d.finished;
+     if(d.finished)msg(d.result);
+     updateBar();
+   }
+   if(role==="guest"&&d.type==="quit")msg("L'avversario è uscito.");
+ });
+ conn.on("close",()=>msg("Connessione chiusa."));
+}
+let roomParam=new URLSearchParams(location.search).get("room");
+if(roomParam)joinRoom(roomParam);
+
+function renderHand(){
+ let box=document.getElementById("hand");box.innerHTML="";
+ hand.forEach((ci,i)=>{
+  let c=CARDS[ci],b=document.createElement("button");
+  b.className="card"+(sel===i?" sel":"");
+  b.style.background="linear-gradient("+c[7]+",#1b305b)";
+  b.innerHTML='<div class="face">'+c[1]+'</div><small>'+c[0]+'</small><small>⚡'+c[4]+'</small>';
+  b.disabled=G&&G.energy[myTeam]<c[4];
+  b.onclick=()=>{sel=i;renderHand();};
+  box.appendChild(b);
+ });
+ document.getElementById("next").textContent="Prossima carta: "+CARDS[queue[0]][1]+" "+CARDS[queue[0]][0];
+}
+function rotateHand(i){
+ let used=hand[i];
+ hand[i]=queue.shift();
+ queue.push(used);
+ sel=-1;renderHand();
+}
+function updateBar(){
+ if(!G)return;
+ let e=G.energy[myTeam];
+ document.getElementById("efill").style.width=(e*10)+"%";
+ document.getElementById("enum").textContent="⚡"+Math.floor(e)+"/10";
+ document.getElementById("timer").textContent=Math.floor(G.time/60)+":"+String(Math.floor(G.time%60)).padStart(2,"0");
+ let s=myTeam===0?G.scores:[G.scores[1],G.scores[0]];
+ document.getElementById("score").textContent=s[0]+" - "+s[1];
+}
+
+cv.addEventListener("pointerdown",e=>{
+ if(!G||G.finished)return;
+ if(sel<0){msg("Prima tocca una carta!");return;}
+ let r=cv.getBoundingClientRect();
+ let x=(e.clientX-r.left)*450/r.width,y=(e.clientY-r.top)*600/r.height;
+ if(y<305){msg("Puoi piazzare solo nella tua metà!");return;}
+ let ci=hand[sel];
+ if(G.energy[myTeam]<CARDS[ci][4]){msg("Energia insufficiente!");return;}
+ if(role==="guest"){
+   G.energy[1]-=CARDS[ci][4];
+   conn.send({type:"deploy",card:ci,x:x,y:y});
+ }else{
+   deploy(0,ci,x,y);
+ }
+ rotateHand(sel);updateBar();msg("In battaglia! ⚔️");
+});
+function deploy(team,ci,x,y){
+ let c=CARDS[ci];
+ if(G.energy[team]<c[4])return false;
+ G.energy[team]-=c[4];
+ G.units.push({x:x,y:y,team:team,ci:ci,hp:c[2],max:c[2],dmg:c[3],speed:c[5],range:c[6],cd:0,bob:Math.random()*6});
+ return true;
+}
+
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y);}
+function hit(t,dmg){
+ if(t.hp<=0)return;
+ t.hp=Math.max(0,t.hp-dmg);
+ if(t.hp===0&&t.max>=900){
+   G.scores[1-t.team]++;
+   if(t.king)finish(1-t.team);
+ }
+}
+function update(dt){
+ if(role==="guest"||!G||G.finished)return;
+ G.time-=dt;
+ G.energy[0]=Math.min(10,G.energy[0]+dt*0.85);
+ G.energy[1]=Math.min(10,G.energy[1]+dt*0.85);
+ if(role==="solo"){
+   G.ai-=dt;
+   if(G.ai<=0){
+     let ok=CARDS.map((c,i)=>i).filter(i=>CARDS[i][4]<=G.energy[1]);
+     if(ok.length)deploy(1,ok[Math.floor(Math.random()*ok.length)],Math.random()<0.5?125:325,150);
+     G.ai=2.2+Math.random()*1.5;
+   }
+ }
+ G.units.forEach(u=>{
+   u.cd-=dt;u.bob+=dt*8;
+   let targets=G.units.filter(o=>o.team!==u.team&&o.hp>0)
+     .concat(G.towers.filter(o=>o.team!==u.team&&o.hp>0));
+   targets.sort((a,b)=>dist(u,a)-dist(u,b));
+   let t=targets[0];if(!t)return;
+   let d=dist(u,t);
+   if(d<=u.range+22){if(u.cd<=0){hit(t,u.dmg);u.cd=0.9;}}
+   else{u.x+=(t.x-u.x)/d*u.speed*dt;u.y+=(t.y-u.y)/d*u.speed*dt;}
+ });
+ G.towers.forEach(t=>{
+   if(t.hp<=0)return;t.cd-=dt;
+   let foes=G.units.filter(u=>u.team!==t.team&&u.hp>0&&dist(u,t)<140)
+     .sort((a,b)=>dist(t,a)-dist(t,b));
+   if(foes.length&&t.cd<=0){hit(foes[0],28);t.cd=0.8;}
+ });
+ G.units=G.units.filter(u=>u.hp>0);
+ if(G.time<=0)finish(G.scores[0]>G.scores[1]?0:G.scores[1]>G.scores[0]?1:-1);
+ if(role==="host"&&conn&&conn.open){
+   conn.send({type:"state",units:G.units,towers:G.towers,time:G.time,
+     scores:G.scores,energy:G.energy[1],finished:G.finished,
+     result:G.finished?resultFor(1):""});
+ }
+ updateBar();
+ handTick-=dt;if(handTick<=0){handTick=0.4;renderHand();}
+}
+function resultFor(team){
+ if(G.winner===-1)return "🤝 Pareggio!";
+ return G.winner===team?"🎉 HAI VINTO!":"💀 Hai perso...";
+}
+function finish(winner){
+ if(G.finished)return;
+ G.finished=true;G.winner=winner;
+ msg(resultFor(myTeam));
+ if(role==="solo"&&winner===0){
+   cups+=10;coins+=50;
+   localStorage.setItem("rdsCups",cups);localStorage.setItem("rdsCoins",coins);
+   document.getElementById("cups").textContent=cups;
+   document.getElementById("coins").textContent=coins;
+ }
+ if(role==="host"&&conn&&conn.open)
+   conn.send({type:"state",units:G.units,towers:G.towers,time:G.time,scores:G.scores,
+     energy:G.energy[1],finished:true,result:resultFor(1)});
+}
+function quit(){
+ if(conn&&conn.open)conn.send({type:"quit"});
+ cancelAnimationFrame(raf);G=null;show("home");
+ history.replaceState(null,"",location.pathname);
+}
+
+function view(p){return myTeam===1?{x:450-p.x,y:600-p.y}:p;}
+function draw(){
+ ctx.clearRect(0,0,450,600);
+ ctx.fillStyle="#a9743f";ctx.fillRect(0,0,450,600);
+ ctx.strokeStyle="#8a5a2b";
+ for(let i=0;i<15;i++){ctx.beginPath();ctx.moveTo(0,i*40);ctx.lineTo(450,i*40);ctx.stroke();}
+ ctx.fillStyle="#69b83f";ctx.fillRect(55,0,110,600);ctx.fillRect(285,0,110,600);
+ ctx.fillStyle="#5da836";ctx.fillRect(165,0,120,600);
+ ctx.fillStyle="#3fa7d6";ctx.fillRect(0,282,450,36);
+ ctx.fillStyle="#c89b62";ctx.fillRect(80,272,60,56);ctx.fillRect(310,272,60,56);
+ ctx.strokeStyle="#8a5a2b";
+ [80,310].forEach(bx=>{for(let i=0;i<4;i++){ctx.beginPath();ctx.moveTo(bx,286+i*14);ctx.lineTo(bx+60,286+i*14);ctx.stroke();}});
+ if(!G)return;
+ G.towers.forEach(t=>{
+   let p=view(t),col=t.team===myTeam?"#287ad0":"#cf4b53";
+   ctx.fillStyle="#0005";ctx.beginPath();ctx.ellipse(p.x,p.y+26,30,9,0,0,7);ctx.fill();
+   ctx.fillStyle=t.hp<=0?"#555":col;ctx.fillRect(p.x-24,p.y-24,48,50);
+   ctx.fillStyle=t.hp<=0?"#444":"#5d4037";
+   ctx.beginPath();ctx.moveTo(p.x-30,p.y-24);ctx.lineTo(p.x,p.y-52);ctx.lineTo(p.x+30,p.y-24);ctx.fill();
+   ctx.font="26px serif";ctx.textAlign="center";ctx.fillStyle="#ffe5a3";
+   ctx.fillText(t.hp<=0?"💥":t.king?"👑":"♜",p.x,p.y+10);
+   bar(p.x,p.y-62,54,t.hp/t.max,t.team===myTeam?"#42a5f5":"#ef5350");
+ });
+ G.units.slice().sort((a,b)=>view(a).y-view(b).y).forEach(u=>{
+   let p=view(u),c=CARDS[u.ci],bobY=Math.sin(u.bob||0)*2;
+   ctx.fillStyle="#0005";ctx.beginPath();ctx.ellipse(p.x,p.y+18,17,6,0,0,7);ctx.fill();
+   let g=ctx.createRadialGradient(p.x-6,p.y-14+bobY,4,p.x,p.y+bobY,24);
+   g.addColorStop(0,"#ffffff");g.addColorStop(0.35,c[7]);g.addColorStop(1,"#222");
+   ctx.fillStyle=g;ctx.beginPath();ctx.arc(p.x,p.y+bobY,19,0,7);ctx.fill();
+   ctx.lineWidth=3;ctx.strokeStyle=u.team===myTeam?"#42a5f5":"#ef5350";ctx.stroke();
+   ctx.font="27px serif";ctx.textAlign="center";
+   ctx.fillText(c[1],p.x,p.y+9+bobY);
+   bar(p.x,p.y-30,36,u.hp/u.max,u.team===myTeam?"#42a5f5":"#ef5350");
+ });
+}
+function bar(x,y,w,frac,col){
+ ctx.fillStyle="#000";ctx.fillRect(x-w/2,y,w,6);
+ ctx.fillStyle=col;ctx.fillRect(x-w/2,y,w*Math.max(0,frac),6);
+}
+function loop(now){
+ let dt=Math.min(0.05,Math.max(0,(now-last)/1000));last=now;
+ update(dt);draw();
+ raf=requestAnimationFrame(loop);
+}
+</script></body></html>
